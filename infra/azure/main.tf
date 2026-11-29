@@ -16,26 +16,17 @@ resource "azurerm_key_vault" "kv" {
   purge_protection_enabled   = false
 }
 
-# Terraform'u çalıştıran hesaba Key Vault'a secret yazma yetkisi
-resource "azurerm_role_assignment" "kv_admin" {
-  scope                = azurerm_key_vault.kv.id
-  role_definition_name = "Key Vault Secrets Officer"
-  principal_id         = data.azurerm_client_config.current.object_id
-}
-
 # AWS anahtarlarını Key Vault'a otomatik yaz
 resource "azurerm_key_vault_secret" "aws_access_key" {
   name         = "aws-access-key-id"
   value        = data.terraform_remote_state.aws.outputs.azure_backend_access_key_id
   key_vault_id = azurerm_key_vault.kv.id
-  depends_on   = [azurerm_role_assignment.kv_admin]
 }
 
 resource "azurerm_key_vault_secret" "aws_secret_key" {
   name         = "aws-secret-access-key"
   value        = data.terraform_remote_state.aws.outputs.azure_backend_secret_access_key
   key_vault_id = azurerm_key_vault.kv.id
-  depends_on   = [azurerm_role_assignment.kv_admin]
 }
 
 # 3. Backend için User Assigned Managed Identity
