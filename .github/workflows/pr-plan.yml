@@ -1,0 +1,52 @@
+name: PR Checks & Terraform Plan
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  check-and-plan:
+    runs-on: ubuntu-latest
+    env:
+      ARM_USE_OIDC: true
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check Backend Syntax
+        run: node --check app/backend/server.js
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - name: Terraform Plan (AWS)
+        working-directory: infra/aws
+        run: |
+          terraform init
+          terraform fmt -check || true
+          terraform validate
+          terraform plan
+
+      - name: Terraform Plan (Azure)
+        working-directory: infra/azure
+        run: |
+          terraform init
+          terraform fmt -check || true
+          terraform validate
+          terraform plan -var="entra_client_id=${{ secrets.ENTRA_CLIENT_ID }}"

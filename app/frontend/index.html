@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudyVault — Multi-Cloud File Archive</title>
+
+  <!-- Google Analytics 4 -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=BURAYA_GA4_MEASUREMENT_ID"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag() { dataLayer.push(arguments); }
+    gtag('js', new Date());
+    gtag('config', 'G-DSYTPD17ZR');
+  </script>
+
+  <!-- Microsoft Entra ID (MSAL.js) -->
+  <script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
+
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; background: #f8fafc; color: #0f172a; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+    button { background: #2563eb; color: #fff; border: none; padding: 10px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #475569; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .PROCESSED { background: #dcfce7; color: #166534; }
+    .PENDING { background: #fef9c3; color: #854d0e; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; }
+    th, td { text-align: left; padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <h1>StudyVault (Azure + AWS)</h1>
+
+  <div class="card">
+    <div id="auth-out">
+      <p>Sign in with your Microsoft Entra ID account to upload and manage files.</p>
+      <button onclick="signIn()">Sign in with Microsoft</button>
+    </div>
+    <div id="auth-in" class="hidden">
+      <p>Signed in as <strong id="user-name"></strong></p>
+      <button class="secondary" onclick="signOut()">Sign out</button>
+    </div>
+  </div>
+
+  <div id="app-section" class="hidden">
+    <div class="card">
+      <h3>Upload File to Private AWS S3</h3>
+      <input type="file" id="file-input" />
+      <button onclick="uploadFile()">Upload</button>
+      <p id="status-msg" style="font-size: 14px; color: #475569;"></p>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <h3 style="margin:0;">Your Files (AWS DynamoDB)</h3>
+        <button class="secondary" onclick="loadFiles()">Refresh</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>File Name</th><th>Status (Lambda)</th><th>Size</th><th>Action</th></tr>
+        </thead>
+        <tbody id="files-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    // === YAPILANDIRMA (Kendi değerlerinle doldur) ===
+    const CLIENT_ID = "dd2267aa-39ee-4244-8958-d768a915cd9d";
+    const API_URL = "https://ca-studyvault-backend.politedune-9226f6b7.swedencentral.azurecontainerapps.io"; // örn: https://ca-studyvault-backend.xxx.swedencentral.azurecontainerapps.io
+    const API_SCOPE = `api://${CLIENT_ID}/access_as_user`;
+
+    const msalInstance = new msal.PublicClientApplication({
+      auth: {
+        clientId: CLIENT_ID,
+        authority: "https://login.microsoftonline.com/common",
+        redirectUri: window.location.origin,
+      },
+      cache: { cacheLocation: "sessionStorage" },
+    });
+
+    let activeAccount = null;
+
+    async function init() {
+      const accounts = msalInstance.getAllAccounts();
+      if (accounts.length > 0) {
+        activeAccount = accounts[0];
+        showApp();
+      }
+    }
+
+    async function signIn() {
+      const res = await msalInstance.loginPopup({ scopes: [API_SCOPE] });
+      activeAccount = res.account;
+      showApp();
+    }
+
+    function signOut() {
+      msalInstance.logoutPopup();
+    }
+
+    async function getToken() {
+      const res = await msalInstance.acquireTokenSilent({
+        scopes: [API_SCOPE],
+        account: activeAccount,
+      });
+      return res.accessToken;
+    }
+
+    function showApp() {
+      document.getElementById("auth-out").classList.add("hidden");
+      document.getElementById("auth-in").classList.remove("hidden");
+      document.getElementById("app-section").classList.remove("hidden");
+      document.getElementById("user-name").textContent = activeAccount.name || activeAccount.username;
+      loadFiles();
+    }
+
+    async function loadFiles() {
+      const token = await getToken();
+      const res = await fetch(`${API_URL}/api/files`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const files = await res.json();
+      const tbody = document.getElementById("files-body");
+      tbody.innerHTML = files.map(f => `
+        <tr>
+          <td>${f.fileName}</td>
+          <td><span class="badge ${f.status}">${f.status}</span></td>
+          <td>${f.fileSize ? (f.fileSize / 1024).toFixed(1) + " KB" : "-"}</td>
+          <td><button class="secondary" onclick="downloadFile('${f.fileId}')">Download</button></td>
+        </tr>
+      `).join("");
+    }
+
+    async function uploadFile() {
+      const input = document.getElementById("file-input");
+      const status = document.getElementById("status-msg");
+      if (!input.files.length) return alert("Please select a file first.");
+
+      const file = input.files[0];
+      status.textContent = "Requesting presigned URL from Azure Backend...";
+
+      const token = await getToken();
+      const res = await fetch(`${API_URL}/api/upload-url`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ fileName: file.name, contentType: file.type }),
+      });
+      const { uploadUrl } = await res.json();
+
+      status.textContent = "Uploading directly to private AWS S3...";
+      await fetch(uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: file,
+      });
+
+      // GA4 Custom Event
+      gtag("event", "upload_file", {
+        file_name: file.name,
+        file_size: file.size,
+      });
+
+      status.textContent = "Uploaded! AWS Lambda is processing the file...";
+      input.value = "";
+      setTimeout(loadFiles, 2500);
+    }
+
+    async function downloadFile(fileId) {
+      const token = await getToken();
+      const res = await fetch(`${API_URL}/api/files/${fileId}/download`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const { downloadUrl } = await res.json();
+      window.open(downloadUrl, "_blank");
+    }
+
+    init();
+  </script>
+</body>
+</html>

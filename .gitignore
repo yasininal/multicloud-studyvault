@@ -1,0 +1,14 @@
+# Node
+node_modules/
+.env
+.env.*
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+override.tf
+
+infra/aws/lambda_function.zip
