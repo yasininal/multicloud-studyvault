@@ -93,7 +93,7 @@ resource "azurerm_container_app" "backend" {
       memory = "0.5Gi"
 
       env {
-        name = ENTRA_CLIENT_ID
+        name = "ENTRA_CLIENT_ID"
         value = var.entra_client_id
       }
 
