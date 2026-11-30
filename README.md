@@ -1,25 +1,183 @@
 # StudyVault — Multi-Cloud File Archive (Azure + AWS)
 
-StudyVault is a serverless, scale-to-zero, multi-cloud file archive built with **Terraform**, **GitHub Actions (OIDC)**, **Microsoft Azure**, and **Amazon Web Services (AWS)**.
+StudyVault is a serverless, scale-to-zero, multi-cloud file archive engineered with **Terraform**, **GitHub Actions (OIDC)**, **Microsoft Azure**, and **Amazon Web Services (AWS)**.
 
-## Architecture
+[![Deploy Multi-Cloud App](https://github.com/yasininal/multicloud-studyvault/actions/workflows/deploy.yml/badge.svg)](https://github.com/yasininal/multicloud-studyvault/actions/workflows/deploy.yml)
 
-* **Frontend:** Azure Static Web Apps (`app/frontend/index.html`) with MSAL.js authentication and Google Analytics 4 (`upload_file` custom event).
-* **Authentication:** Microsoft Entra ID (SPA + JWT verification via JWKS on the backend).
-* **Backend API:** Node.js (Express) running on **Azure Container Apps** (scales to zero when idle), packaged via GitHub Container Registry (`ghcr.io`).
-* **Secrets Management:** Azure Key Vault (RBAC-enabled) storing AWS IAM credentials injected securely into Container Apps.
-* **Storage & Database:** Private **AWS S3** bucket (direct browser upload/download via Presigned URLs) and **AWS DynamoDB** (on-demand metadata storage).
-* **Event-Driven Processing:** **AWS Lambda** triggered automatically on S3 `ObjectCreated` events to update file size and status (`PENDING` -> `PROCESSED`) in DynamoDB.
+---
 
-## Infrastructure as Code & CI/CD
+## Demo Video
 
-* **Remote State:** Terraform state is stored remotely in AWS S3 (`yasintahainal-tfstate-2026`).
-* **Passwordless OIDC:** GitHub Actions authenticates to both AWS IAM and Azure Entra ID using OpenID Connect (no long-lived cloud keys in the repository).
-* **Pipelines:**
-  * `.github/workflows/pr-plan.yml`: Runs syntax checks and `terraform plan` for both AWS and Azure on every Pull Request to `main`.
-  * `.github/workflows/deploy.yml`: Builds and pushes the backend Docker image to GHCR, runs `terraform apply` on AWS and Azure, and deploys the frontend to Azure Static Web Apps on merge to `main`.
+- **Video Link:** [Watch the 10-Minute Multi-Cloud Demo on YouTube (Unlisted)](BURAYA_YOUTUBE_LINKINI_YAPISTIR)
 
-## Manual Configuration Note
+---
 
-* **Microsoft Entra ID App Registration (`StudyVault-App`):** Created manually via Azure Portal due to tenant-level directory permissions. The resulting `ENTRA_CLIENT_ID` is passed securely to Terraform via GitHub Secrets.
-* **Cost Control:** Both AWS and Azure accounts are configured with $5 budget alerts and rely strictly on Free Tier / scale-to-zero services ($0 operational cost).
+## Architecture Diagram
+
+```mermaid
+flowchart TD
+    subgraph Client["Client Browser"]
+        SPA["Frontend SPA (HTML/JS + MSAL.js)"]
+        GA4["Google Analytics 4 (Custom Events)"]
+    end
+
+    subgraph Azure["Microsoft Azure"]
+        SWA["Azure Static Web Apps (Free Tier)"]
+        Entra["Microsoft Entra ID (OAuth2 / OIDC)"]
+        ACA["Azure Container Apps (Scale-to-Zero Backend)"]
+        AKV["Azure Key Vault (RBAC-Secured Secrets)"]
+    end
+
+    subgraph AWS["Amazon Web Services (eu-north-1)"]
+        S3["Private S3 Bucket (Presigned Upload/Download)"]
+        Lambda["AWS Lambda Function (Event Trigger)"]
+        DDB["Amazon DynamoDB (On-Demand Metadata Table)"]
+    end
+
+    SPA -->|"1. Sign in"| Entra
+    SWA -->|"2. Serve static files"| SPA
+    SPA -->|"3. Request presigned URL (JWT)"| ACA
+    ACA -->|"Validate JWT via JWKS"| Entra
+    ACA -->|"Fetch AWS IAM credentials"| AKV
+    ACA -->|"4a. Generate presigned URL"| S3
+    ACA -->|"4b. Create PENDING record"| DDB
+    SPA -->|"5. Direct PUT upload"| S3
+    SPA -->|"6. Track upload_file event"| GA4
+    S3 -->|"7. ObjectCreated trigger"| Lambda
+    Lambda -->|"8. Inspect metadata & mark PROCESSED"| DDB
+    SPA -->|"9. Poll / fetch metadata"| ACA
+    ACA -->|"Query items"| DDB
+```
+
+---
+
+## Which Component Runs on Which Cloud and Why?
+
+| Component | Cloud Provider | Service Used | Justification & Architectural Reason |
+|---|---|---|---|
+| Frontend Hosting | Azure | Static Web Apps | Native zero-cost global hosting, seamless SPA routing, and automatic SSL management for static assets. |
+| Authentication | Azure | Microsoft Entra ID | Enterprise-grade identity provider supporting the SPA PKCE authentication flow and verifiable RS256 JWT tokens. |
+| Backend API | Azure | Container Apps | Dockerized microservice published to GHCR. Configured with `min_replicas = 0`, ensuring true scale-to-zero ($0 when idle). |
+| Secrets Management | Azure | Key Vault | Stores AWS IAM service credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) securely with strict Azure RBAC isolation. |
+| Object Storage | AWS | Private S3 Bucket | Industry standard for secure object storage. Eliminates the API bottleneck by allowing browser-direct uploads/downloads via presigned URLs. |
+| Serverless Function | AWS | AWS Lambda | Event-driven compute triggered asynchronously by S3 `ObjectCreated` events, with no polling overhead. |
+| Metadata Database | AWS | DynamoDB | High-performance, serverless NoSQL database using on-demand capacity mode ($0 baseline cost). |
+| IaC & Remote State | AWS | S3 + DynamoDB | Centralized Terraform state backend (`yasintahainal-tfstate-2026`) with state locking. |
+| CI/CD & OIDC | GitHub | GitHub Actions | Passwordless multi-cloud deployments using OpenID Connect (OIDC) to AWS IAM Roles and Azure Federated Credentials. |
+
+---
+
+## Screenshots
+
+### 1. Live Application (Azure Static Web Apps + Entra ID)
+
+The user signs in with Microsoft Entra ID (MSAL.js, PKCE flow) and uploads a file directly to the private S3 bucket using a presigned URL. Within seconds, the AWS Lambda trigger updates each record to `PROCESSED` with its file size, and files can be downloaded through a short-lived presigned GET URL.
+
+![StudyVault live application](docs/app-ui.jpeg)
+
+### 2. Private S3 Bucket (AWS)
+
+Uploaded files are stored in the private bucket `yasintahainal-studyvault-uploads-2026`. Each object key is prefixed with a unique file ID generated by the backend, so files never collide and are never publicly accessible.
+
+![S3 bucket object](docs/s3-object.jpeg)
+
+### 3. DynamoDB Metadata Table (AWS)
+
+The `StudyVaultFiles` table holds one item per upload. The backend creates the item as `PENDING`; the S3-triggered Lambda then fills in `fileSize` and `processedAt` and sets `status` to `PROCESSED`.
+
+![DynamoDB items](docs/dynamodb-items.jpeg)
+
+### 4. Azure Resource Group (Terraform-Managed)
+
+All Azure resources live in `StudyVault-TermProject-RG` and are provisioned by Terraform: the Container App and its environment, a user-assigned Managed Identity, Key Vault, Log Analytics workspace, and the Static Web App.
+
+![Azure resource group](docs/azure-resource-group.jpeg)
+
+### 5. Pull Request Pipeline — Terraform Plan via OIDC
+
+On every pull request, `pr-plan.yml` checks backend syntax, authenticates to AWS and Azure with OIDC (no stored cloud secrets), and runs `terraform plan` for both clouds.
+
+![PR Terraform plan run](docs/pr-terraform-plan.jpeg)
+
+### 6. Google Analytics 4 — Real-Time Events
+
+The frontend sends a custom `upload_file` event to GA4 on every successful upload, alongside the standard `page_view`, `scroll`, and `session_start` events.
+
+![GA4 real-time events](docs/ga4-realtime.jpeg)
+
+---
+
+## Manual Configuration Justification
+
+Per project requirements, all infrastructure is codified in Terraform **except**:
+
+- **Microsoft Entra ID App Registration (`StudyVault-App`)** — Creating and modifying tenant-wide application registrations and SPA redirect URIs requires global directory-level administrative privileges, which are restricted on institutional/student subscriptions. The App Registration was configured once manually in the Azure Portal, and its immutable `ENTRA_CLIENT_ID` is supplied to Terraform via GitHub repository secrets.
+
+---
+
+## How to Deploy
+
+### 1. Prerequisites
+
+- Terraform `>= 1.6`
+- AWS CLI v2 configured for the Stockholm region (`eu-north-1`)
+- Azure CLI logged in via `az login`
+
+### 2. Infrastructure as Code Execution
+
+```bash
+# Deploy AWS infrastructure
+cd infra/aws
+terraform init
+terraform apply -auto-approve
+
+# Deploy Azure infrastructure
+cd ../azure
+terraform init
+terraform apply -auto-approve
+```
+
+### 3. CI/CD Workflows
+
+- **Pull Request (`pr-plan.yml`)** — Triggers automatically on any PR targeting `main`. Authenticates to AWS and Azure via OIDC and runs `terraform plan` for both providers without storing any cloud credentials.
+- **Continuous Deployment (`deploy.yml`)** — Triggers on push/merge to `main`. Builds and pushes the Docker image to GitHub Container Registry (GHCR), runs `terraform apply`, and deploys the frontend to Azure Static Web Apps.
+
+---
+
+## Cost Analysis & FinOps
+
+Both cloud accounts are protected with **$5.00 budget alerts** and use scale-to-zero serverless resources.
+
+| Service | Pricing Tier | Estimated Monthly Cost | Actual Incurred Cost |
+|---|---|---|---|
+| Azure Static Web Apps | Free Tier | $0.00 | $0.00 |
+| Azure Container Apps | Free grant (first 180k vCPU-sec), scale-to-zero | $0.00 | $0.00 |
+| Azure Key Vault | Standard Tier (pay per operation) | < $0.01 | < $0.01 |
+| AWS S3 Bucket | Standard (Free Tier 5 GB) | $0.00 | $0.00 |
+| AWS Lambda | Free Tier (1M requests/month) | $0.00 | $0.00 |
+| AWS DynamoDB | 25 GB free storage, on-demand read/write | $0.00 | $0.00 |
+| **Total Project Cost** | **Scale-to-Zero Serverless** | **< $0.01 / month** | **< $0.01** |
+
+> Azure costs are scoped to the `studyvault-termproject-rg` resource group. The only non-zero line item is Key Vault secret operations (< $0.01), well under the $5 budget.
+
+### Actual Incurred Cost Proof
+
+**AWS Billing**
+
+![AWS Billing - $0.00](docs/aws-cost.png)
+
+**Azure Cost Analysis (scoped to `studyvault-termproject-rg`)**
+
+![Azure Cost Analysis - < $0.01](docs/azure-cost.png)
+
+---
+
+## Team Contributions
+
+**Yasin Taha İnal (Solo Developer)**
+
+- Cloud architecture design and Terraform IaC implementation for both AWS and Azure
+- Node.js/Express backend development and Microsoft Entra ID JWT verification
+- S3 presigned URL integration and AWS Lambda S3 event trigger handler
+- GitHub Actions OIDC pipeline design (`pr-plan.yml` and `deploy.yml`)
+- Frontend development with MSAL.js integration and Google Analytics 4 event tracking
