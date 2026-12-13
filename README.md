@@ -8,7 +8,7 @@ StudyVault is a serverless, scale-to-zero, multi-cloud file archive engineered w
 
 ## Demo Video
 
-- **Video Link:** [Watch the 10-Minute Multi-Cloud Demo on YouTube (Unlisted)](BURAYA_YOUTUBE_LINKINI_YAPISTIR)
+- **Video Link:** [Watch the 10-Minute Multi-Cloud Demo on YouTube (Unlisted)](https://www.youtube.com/watch?v=DiXFUe9ERUI)
 
 ---
 
